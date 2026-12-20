@@ -262,6 +262,8 @@ async function main() {
     console.log("loaded seed.sql\n");
     await client.query(readFileSync(join(ROOT, "scripts/website-enquiry.sql"), "utf8"));
 
+    await client.query(readFileSync(join(ROOT, "scripts/restricted-api.sql"), "utf8"));
+
     // An audit entry so "cannot read audit_log" is meaningful.
     await client.query(
       `insert into public.audit_log (org_id, actor_id, action, entity, entity_id, before, after)
