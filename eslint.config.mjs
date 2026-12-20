@@ -27,6 +27,8 @@ const eslintConfig = [
       "next-env.d.ts",
       "playwright-report/**",
       "test-results/**",
+      ".open-next/**",
+      ".wrangler/**",
     ],
   },
 ];

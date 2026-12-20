@@ -23,5 +23,5 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": [".claude/worktrees", "node_modules"]
+  "exclude": [".claude/worktrees", "node_modules", ".open-next", ".wrangler"]
 }

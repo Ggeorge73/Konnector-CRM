@@ -28,5 +28,5 @@ export async function POST(req: NextRequest) {
   );
 }
 
-/** Vercel Cron calls job URLs with GET (same Bearer CRON_SECRET check). */
+/** GET works too (manual runs, external schedulers), with the same Bearer CRON_SECRET check. Cloudflare Cron Triggers POST. */
 export const GET = POST;

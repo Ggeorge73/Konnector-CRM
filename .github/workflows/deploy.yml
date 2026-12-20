@@ -1,15 +1,17 @@
-# Staging and production releases (KCRM-70). PR previews are built by Vercel's GitHub integration;
-# main is NOT auto-deployed by Vercel (vercel.json) so that migrations always run first, here.
+# Staging and production releases on Cloudflare Workers (docs/adr/0002-cloudflare-workers.md, docs/DEPLOY.md).
+# Builds with OpenNext, migrates the database, then deploys, so migrations always land before the code
+# that needs them and a failed build never touches the database.
 #
-#   push to main                → CI green → migrate staging DB → deploy to Vercel "staging"
-#   Run workflow (production)   → migrate production DB → deploy to Vercel production
+#   push to main                → CI green → build → migrate staging DB → deploy Worker konnector-crm-staging
+#   Run workflow (production)   → build → migrate production DB → deploy Worker konnector-crm-production
 #
-# Secrets (GitHub → Settings → Environments "staging" and "production"):
-#   SUPABASE_DB_URL   Postgres connection string for that environment (session pooler, port 5432)
-#   VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID
-#   VERCEL_AUTOMATION_BYPASS_SECRET  (optional) lets the smoke test through Vercel deployment protection
-# Variables: DEPLOY_ENABLED=true (repository; turns on automatic staging deploys), STAGING_DOMAIN (e.g. crm-staging.konnectorllc.com), PRODUCTION_URL (e.g. https://crm.konnectorllc.com)
-# App secrets (Supabase keys, CRON_SECRET, ANTHROPIC_API_KEY, …) live only in Vercel's env store.
+# Repository secrets: CLOUDFLARE_API_TOKEN (Workers Scripts: Edit), CLOUDFLARE_ACCOUNT_ID
+# Environment secrets ("staging", "production"):
+#   SUPABASE_DB_URL                 Postgres connection string for that environment (session pooler, port 5432)
+#   NEXT_PUBLIC_SUPABASE_ANON_KEY   inlined into the browser bundle at build time
+# Environment variables: APP_URL (e.g. https://crm.konnectortech.com), NEXT_PUBLIC_SUPABASE_URL
+# Repository variable: DEPLOY_ENABLED=true turns on automatic staging deploys.
+# App secrets (service role key, CRON_SECRET, APP_ENCRYPTION_KEY, ANTHROPIC_API_KEY, …) live only in Cloudflare.
 name: Deploy
 
 on:
@@ -31,7 +33,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Migrate and deploy (${{ github.event.inputs.target || 'staging' }})
+    name: Build, migrate and deploy (${{ github.event.inputs.target || 'staging' }})
     # Automatic runs only after a green CI on a push to main.
     # Automatic staging deploys stay off until the one-time setup in docs/DEPLOY.md is done and the
     # repository variable DEPLOY_ENABLED is set to "true".
@@ -39,46 +41,63 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (vars.DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.target || 'staging' }}
+    environment:
+      name: ${{ github.event.inputs.target || 'staging' }}
+      url: ${{ vars.APP_URL }}
     env:
       TARGET: ${{ github.event.inputs.target || 'staging' }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      COMMIT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      APP_URL: ${{ vars.APP_URL }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Build-time settings: Next.js inlines NEXT_PUBLIC_* into the bundle.
+      DATA_BACKEND: supabase
+      NEXT_PUBLIC_DATA_BACKEND: supabase
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
     steps:
+      - name: Check the environment is set up
+        env:
+          HAS_DB_URL: ${{ secrets.SUPABASE_DB_URL != '' }}
+        run: |
+          missing=""
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID APP_URL NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          [ "$HAS_DB_URL" = true ] || missing="$missing SUPABASE_DB_URL"
+          if [ -n "$missing" ]; then echo "::error::Missing for $TARGET:$missing (see docs/DEPLOY.md, step 3)"; exit 1; fi
+          # Passed to wrangler through a shell by OpenNext: only a plain origin is accepted.
+          [[ "$APP_URL" =~ ^https://[a-z0-9.-]+$ ]] || { echo "::error::APP_URL must look like https://crm.example.com (no path or trailing slash)"; exit 1; }
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ env.COMMIT_SHA }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+
+      - name: Build the Worker (OpenNext)
+        run: pnpm cf:build
+
       - uses: supabase/setup-cli@v1
         with:
           version: latest
-
       - name: Apply database migrations
         run: supabase db push --db-url "${{ secrets.SUPABASE_DB_URL }}" --include-all
-      - run: pnpm add --global vercel@latest
-      - name: Pull Vercel environment
-        run: vercel pull --yes --environment=${{ env.TARGET == 'production' && 'production' || 'preview' }} --git-branch=${{ env.TARGET == 'staging' && 'staging' || 'main' }} --token=${{ secrets.VERCEL_TOKEN }}
-      - name: Build
-        run: vercel build ${{ env.TARGET == 'production' && '--prod' || '' }} --token=${{ secrets.VERCEL_TOKEN }}
-      - name: Deploy
-        id: deploy
-        run: |
-          url=$(vercel deploy --prebuilt ${{ env.TARGET == 'production' && '--prod' || '' }} --token=${{ secrets.VERCEL_TOKEN }})
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-      - name: Point the staging alias at this build
-        if: env.TARGET == 'staging' && vars.STAGING_DOMAIN != ''
-        run: vercel alias set "${{ steps.deploy.outputs.url }}" "${{ vars.STAGING_DOMAIN }}" --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy to Cloudflare Workers
+        run: pnpm exec opennextjs-cloudflare deploy --env "$TARGET" --var "APP_URL:$APP_URL" --var "APP_COMMIT_SHA:$COMMIT_SHA"
 
       - name: Smoke test /api/health
         run: |
-          base="${{ env.TARGET == 'production' && vars.PRODUCTION_URL || steps.deploy.outputs.url }}"
-          for i in 1 2 3 4 5; do
-            code=$(curl -s -o /tmp/health.json -w '%{http_code}' -H "x-vercel-protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}" "$base/api/health") && [ "$code" = 200 ] && cat /tmp/health.json && exit 0
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' "$APP_URL/api/health")
+            commit=$(jq -r '.checks.version.commit // ""' /tmp/health.json 2>/dev/null || true)
+            if [ "$code" = 200 ] && [ "$commit" = "${COMMIT_SHA:0:7}" ]; then cat /tmp/health.json; exit 0; fi
             sleep 10
           done
-          echo "health check failed ($code)"; cat /tmp/health.json; exit 1
+          echo "health check failed (HTTP $code, live commit '$commit', expected ${COMMIT_SHA:0:7})"; cat /tmp/health.json; exit 1

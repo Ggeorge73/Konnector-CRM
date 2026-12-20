@@ -58,7 +58,8 @@ Why each source is allowed:
   are no remote images (avatars are initials).
 - **`connect-src` Supabase**: built from `NEXT_PUBLIC_SUPABASE_URL` (both `https://` for Auth and `wss://` for
   Realtime). Omitted on the demo backend. Copilot, mail providers and Resend are called server-side only.
-  Host-agnostic: no Vercel-specific sources (if Vercel Analytics is ever added, it needs its own host in `connect-src`).
+  Host-agnostic: no host-specific sources (if Cloudflare Web Analytics is ever added, it needs its own host in
+  `script-src`/`connect-src`).
 - **`worker-src blob:`**: headroom for three.js/react-globe.gl helpers that spin workers from blob URLs. WebGL itself
   needs no CSP source; the globe has no remote textures (the world map is bundled from `world-atlas`).
 - **`form-action 'self'`**: the demo sign-in form posts to `/auth/demo`. Google/Microsoft OAuth start with
@@ -86,6 +87,12 @@ Result after the fix: `pnpm audit --prod` → **No known vulnerabilities found**
 
 Remove the override once a Next.js release depends on postcss ≥ 8.5.23 (check with `pnpm why postcss`).
 
+**20 Dec 2026, Cloudflare move (ADR 0002)**: `pnpm audit --prod` on `main` reported 1 critical, 1 high and 3 moderate
+advisories in `next@15.5.27`. Upgrading to `next@15.5.31` (the OpenNext adapter's minimum) fixes all five. One moderate
+remains: semver < 7.8.6 (ReDoS in range parsing) via `next > sharp`, which only `next/image` optimisation uses; the CRM
+doesn't use `next/image` and the Worker bundle doesn't include sharp. `@opennextjs/cloudflare` and `wrangler` are
+build tools (devDependencies) and never ship in the Worker.
+
 ### Waivers
 
 | Package (path)                                                                                    | Severity | Scope    | Reason                                                                                                                                                   | Review by           |
@@ -95,18 +102,20 @@ Remove the override once a Next.js release depends on postcss ≥ 8.5.23 (check 
 ## 3. Secret rotation runbook
 
 General rules: generate secrets with `openssl rand -hex 32` (or `-base64 32` where noted); change them in
-**Vercel → Project → Settings → Environment Variables** (Production, and Preview if it uses the same backend);
-**redeploy** (env changes apply only to new deployments); then check `/api/health`, run
+**Cloudflare → Workers & Pages → `konnector-crm-production` (and `-staging`) → Settings → Variables and Secrets**, or
+`pnpm exec wrangler secret put <NAME> --env production`. A secret change takes effect on the live Worker straight away
+(it creates a new version); `NEXT_PUBLIC_*` values are the exception: change them in the GitHub environment and
+**redeploy**, because they're built into the bundle. Then check `/api/health`, run
 `/api/cron/integrations` by hand and watch the logs for 401s or `"event":"error"` lines for 15 minutes.
 Rotate immediately if a secret may have leaked; otherwise yearly. Record each rotation (date, who, why) in the
 audit channel.
 
 ### CRON_SECRET
 
-Used only between the scheduler and `/api/cron/*`. On Vercel, Vercel Cron reads `CRON_SECRET` from the project env,
-so one change covers both sides.
+Used only between the scheduler and `/api/cron/*`. The Cron Triggers run inside the same Worker and read
+`CRON_SECRET` from its secrets, so one change covers both sides.
 
-1. Generate a new value; set `CRON_SECRET` in Vercel; redeploy.
+1. Generate a new value; set the `CRON_SECRET` secret on the Worker.
 2. Run each job by hand with the new value (`docs/OPERATIONS.md` §3) and expect 200; the old value must get 401.
 3. If a job ran between steps, it got 401 and logged `cron.<job>.unauthorized`; just re-run it.
 
@@ -133,9 +142,9 @@ AES-256-GCM key (32 bytes, **base64**: `openssl rand -base64 32`) for secrets at
 (`webhook_subscriptions.secret_enc`). Changing the env var alone would make every stored value unreadable, so the
 values are re-encrypted first with `scripts/rotate-encryption-key.ts`.
 
-1. Generate the new key. Keep the old one at hand (from Vercel env).
-2. Pause the jobs that read these columns: disable the `mail-sync` and `integrations` crons in Vercel (or accept a
-   few failed attempts, which retry).
+1. Generate the new key. Keep the old one at hand (from your password manager: Cloudflare doesn't show secrets back).
+2. Pause the jobs that read these columns: remove the `*/5` and `*/15` schedules under Worker → Settings → Triggers
+   (or accept a few failed attempts, which retry). The next deploy from `main` puts them back.
 3. Dry run against production (direct connection string from Supabase → Settings → Database):
 
    ```bash
@@ -146,7 +155,7 @@ values are re-encrypted first with `scripts/rotate-encryption-key.ts`.
 
 4. Apply: same command with `--apply`. It runs in one transaction (all or nothing) and skips values already on the
    new key, so it's safe to re-run.
-5. Immediately set `APP_ENCRYPTION_KEY=<new>` in Vercel and redeploy. Between steps 4 and 5 the running app can't
+5. Immediately set the `APP_ENCRYPTION_KEY` secret to the new key. Between steps 4 and 5 the running app can't
    decrypt (mail sync and webhook deliveries fail and retry), so keep the gap short.
 6. Re-enable the crons, run `/api/cron/mail-sync` and `/api/cron/integrations` by hand, and send a test event from
    `/developer` to one webhook subscription. Then delete the old key from wherever it was kept.
@@ -159,7 +168,7 @@ subscriptions (new secrets go to the receivers).
 Server-side only (Copilot). Without it Copilot falls back to demo mode, so there's no hard outage.
 
 1. Anthropic Console → API keys → create a new key for the production workspace.
-2. Set `ANTHROPIC_API_KEY` in Vercel; redeploy; run one Copilot prompt.
+2. Set the `ANTHROPIC_API_KEY` secret on the Worker; run one Copilot prompt.
 3. Revoke the old key in the Console; check the Console's usage page shows traffic only on the new key.
 
 ### OAuth client secrets
@@ -169,7 +178,7 @@ so there's no downtime and users don't need to reconnect (refresh tokens stay va
 
 1. Google Cloud Console → APIs & Services → Credentials → the web client → **Add secret**. Microsoft Entra → App
    registrations → the app → Certificates & secrets → **New client secret** (note its expiry; set a reminder).
-2. Set the new value in Vercel; redeploy; run `/api/cron/mail-sync` by hand and check `failed: 0`.
+2. Set the new secret on the Worker; run `/api/cron/mail-sync` by hand and check `failed: 0`.
 3. Disable/delete the old secret in the provider console.
 
 **Sign-in** (Google OAuth for Supabase Auth): the client secret lives in Supabase → Authentication → Providers →
@@ -182,13 +191,14 @@ Bypasses RLS (used only by cron jobs, inbound webhooks, the API store and `/api/
 priority-one incident.
 
 1. Supabase → Project Settings → API. With the new API keys, create a new **secret** key, set it as
-   `SUPABASE_SERVICE_ROLE_KEY` in Vercel, redeploy, check `/api/health` (`database: ok`) and run a cron job, then
+   `SUPABASE_SERVICE_ROLE_KEY` on the Worker, check `/api/health` (`database: ok`) and run a cron job, then
    delete the old secret key. With legacy JWT keys, rotating means **rolling the JWT secret**, which also invalidates
    the anon key and signs every user out: update both `SUPABASE_SERVICE_ROLE_KEY` and
-   `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel and redeploy straight away (a rebuild is needed for the public key).
+   `NEXT_PUBLIC_SUPABASE_ANON_KEY` (Worker secret and GitHub environment secret) and redeploy straight away (a rebuild
+   is needed for the public key).
 2. Review Supabase logs for use of the old key before the rotation if a leak is suspected.
 
 ### Others
 
-`RESEND_API_KEY` (digest email): create a new key in Resend, set it, redeploy, revoke the old one. A missing key
-only stops digest sending. `ERROR_WEBHOOK_URL`: if the URL embeds a token, replace it at the receiver and in Vercel.
+`RESEND_API_KEY` (digest email): create a new key in Resend, set it on the Worker, revoke the old one. A missing key
+only stops digest sending. `ERROR_WEBHOOK_URL`: if the URL embeds a token, replace it at the receiver and on the Worker.

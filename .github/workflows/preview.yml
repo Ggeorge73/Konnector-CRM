@@ -1,0 +1,52 @@
+# A preview of every pull request on Cloudflare Workers, as Vercel used to give (docs/DEPLOY.md).
+# Uploads a new version of the demo-data Worker "konnector-crm-preview" under the alias pr-<number>, so each PR
+# has a stable URL: https://pr-<number>-konnector-crm-preview.<subdomain>.workers.dev ("View deployment" on the PR).
+# Previews never touch a real database: the preview Worker runs on the in-memory demo store only.
+#
+# Needs repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and the repository variable
+# PREVIEWS_ENABLED=true. Pull requests from forks get no preview (no secrets).
+name: Preview
+
+on:
+  pull_request:
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: Cloudflare preview (demo data)
+    if: vars.PREVIEWS_ENABLED == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment:
+      name: preview
+      url: ${{ steps.upload.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      DATA_BACKEND: demo
+      NEXT_PUBLIC_DATA_BACKEND: demo
+      NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the Worker (OpenNext)
+        run: pnpm cf:build
+      - name: Upload preview version
+        id: upload
+        run: |
+          set -o pipefail
+          alias="pr-${{ github.event.pull_request.number }}"
+          # OpenNext passes these flags to wrangler through a shell, unquoted: keep values free of spaces.
+          pnpm exec opennextjs-cloudflare upload --preview-alias "$alias" --tag "${alias}-${GITHUB_SHA::7}" 2>&1 | tee upload.log
+          url=$(grep -oE "https://${alias}-[a-z0-9.-]+\.workers\.dev" upload.log | head -1)
+          if [ -z "$url" ]; then echo "::error::No preview URL in the upload output"; exit 1; fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Preview: $url" >> "$GITHUB_STEP_SUMMARY"

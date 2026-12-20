@@ -1,0 +1,53 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Konnector CRM on Cloudflare Workers, built with OpenNext (docs/adr/0002-cloudflare-workers.md, docs/DEPLOY.md).
+  // Three Workers, one per environment. The top level is the "preview" Worker: PR previews and
+  // `pnpm cf:preview`, demo data only, no crons. Staging and production are `--env staging|production`.
+  // Secrets (Supabase keys, CRON_SECRET, APP_ENCRYPTION_KEY, …) are never in this file: set them with
+  // `wrangler secret put <NAME> --env <env>` or in the dashboard. keep_vars keeps dashboard variables on deploy.
+  "name": "konnector-crm-preview",
+  "main": "cloudflare/worker.ts",
+  "alias": { "open-next-worker": "./.open-next/worker.js" },
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Run next to Supabase (East US, N. Virginia), as Vercel's iad1 did.
+  "placement": { "region": "aws:us-east-1" },
+  "observability": { "enabled": true },
+  "upload_source_maps": true,
+  "keep_vars": true,
+  "workers_dev": true,
+  "preview_urls": true,
+  "vars": {
+    "DATA_BACKEND": "demo",
+    "NEXT_PUBLIC_DATA_BACKEND": "demo",
+    "ALLOWED_EMAIL_DOMAIN": "konnectorllc.com",
+  },
+  "env": {
+    "staging": {
+      "name": "konnector-crm-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      // Keep in step with src/lib/server/cron-schedule.ts (a unit test checks).
+      "triggers": { "crons": ["*/5 * * * *", "*/15 * * * *", "55 10 * * *"] },
+      "vars": {
+        "DATA_BACKEND": "supabase",
+        "NEXT_PUBLIC_DATA_BACKEND": "supabase",
+        "ALLOWED_EMAIL_DOMAIN": "konnectorllc.com",
+      },
+    },
+    "production": {
+      "name": "konnector-crm-production",
+      // Production answers only on its custom domain (docs/DEPLOY.md, step 2).
+      "workers_dev": false,
+      "preview_urls": false,
+      // Keep in step with src/lib/server/cron-schedule.ts (a unit test checks).
+      "triggers": { "crons": ["*/5 * * * *", "*/15 * * * *", "55 10 * * *"] },
+      "vars": {
+        "DATA_BACKEND": "supabase",
+        "NEXT_PUBLIC_DATA_BACKEND": "supabase",
+        "ALLOWED_EMAIL_DOMAIN": "konnectorllc.com",
+      },
+    },
+  },
+}

@@ -1,7 +1,7 @@
 # Operations runbook
 
-How we know Konnector CRM is healthy in production, and what to do when it isn't. Hosting is Vercel
-(KCRM-67); everything here also works on any Node host with a log drain and a scheduler.
+How we know Konnector CRM is healthy in production, and what to do when it isn't. Hosting is Cloudflare Workers
+(ADR 0002, setup in `docs/DEPLOY.md`); everything here also works on any Node host with a log drain and a scheduler.
 
 Related: `docs/SECURITY.md` (headers, audit, secret rotation), `docs/INTEGRATION.md` (Konnect Hub contract),
 `docs/API.md` (REST API and webhooks), `docs/MAIL.md` (mailbox sync), `docs/DATABASE.md`.
@@ -35,12 +35,12 @@ no error text, hostnames or env values.
 - **konnectHub**: `mock` when `MOCK_KONNECT_HUB=true` (or the flag is left on with no `KONNECT_HUB_BASE_URL`);
   otherwise a `GET` of `KONNECT_HUB_BASE_URL`. Any answer below 500 counts as reachable.
   `not_configured` means neither a URL nor the mock is set: fix the env.
-- **version**: `package.json` version plus the short commit (`VERCEL_GIT_COMMIT_SHA`, or `APP_COMMIT_SHA` elsewhere).
+- **version**: `package.json` version plus the short commit (`APP_COMMIT_SHA`, set by the Deploy workflow).
   Use it to confirm which build is live after a deploy.
 
 ### Pointing an uptime monitor at it
 
-Any HTTP monitor works (Better Stack, UptimeRobot, Checkly, Pingdom, Vercel's own checks):
+Any HTTP monitor works (Better Stack, UptimeRobot, Checkly, Pingdom, Cloudflare Health Checks):
 
 1. URL: `https://<crm host>/api/health`, method `GET`, interval 1 min, timeout 10 s, from 2+ regions.
 2. Alert when the status code is not 2xx (that is, 503 = **down**) for 2 consecutive checks. Page the on-call.
@@ -54,7 +54,7 @@ After every production deploy, open `/api/health` and check `version.commit` mat
 
 There is no third-party error SDK (choosing a vendor is a PO decision). Instead, `src/lib/server/observability.ts`:
 
-- writes **one JSON line per event** to stdout/stderr, which Vercel's log view and any log drain pick up;
+- writes **one JSON line per event** to stdout/stderr, which Workers Logs and Logpush pick up;
 - `reportError(err, { source, route, userId })` writes an `"event":"error"` line and, when **`ERROR_WEBHOOK_URL`**
   is set, POSTs the same JSON there (fire-and-forget, 3 s timeout). Point it at a Slack/Teams incoming webhook
   relay, an alerting tool, or a vendor's HTTP intake if one is chosen later.
@@ -70,11 +70,13 @@ and everything else Next.js catches via `src/instrumentation.ts` → `onRequestE
 
 ### Reading the logs
 
-- **Vercel dashboard** → project → **Logs**. Filter by text, e.g. `"event":"error"`, `cron.daily`, `delivery_failed`.
-- **CLI**: `vercel logs <deployment-url>`; pipe through `jq` for structure:
-  `vercel logs <url> --json | jq -r '.message' | grep '^{' | jq 'select(.level != "info")'`.
-- **Log drain** (recommended for retention beyond Vercel's window): Project settings → Log Drains → add your
-  destination; every line is already JSON so no parsing rules are needed.
+- **Cloudflare dashboard** → Workers & Pages → `konnector-crm-production` → **Observability** (Workers Logs, kept
+  7 days; on because `wrangler.jsonc` sets `observability.enabled`). Search by text, e.g. `"event":"error"`,
+  `cron.daily`, `delivery_failed`.
+- **CLI, live**: `pnpm exec wrangler tail --env production --format json`; pipe through `jq` for structure:
+  `... | jq -r '.logs[].message[]' | grep '^{' | jq 'select(.level != "info")'`.
+- **Logpush** (recommended for retention beyond 7 days): Analytics & Logs → Logpush → dataset **Workers trace
+  events** → your destination (R2, S3, Datadog…); every line is already JSON so no parsing rules are needed.
 
 | Event                         | Level | What it means                                                              |
 | ----------------------------- | ----- | -------------------------------------------------------------------------- |
@@ -87,14 +89,14 @@ and everything else Next.js catches via `src/instrumentation.ts` → `onRequestE
 
 ## 3. Scheduled jobs
 
-All jobs require `Authorization: Bearer $CRON_SECRET` and accept **GET** (Vercel Cron) or **POST**. Without the
-secret they return 401. Each run logs `cron.<job>.completed`; a thrown error returns 500 and logs an error line.
+All jobs require `Authorization: Bearer $CRON_SECRET` and accept **GET** or **POST** (Cloudflare Cron Triggers
+POST, through `cloudflare/worker.ts`). Without the secret they return 401. Each run logs `cron.<job>.completed`; a thrown error returns 500 and logs an error line.
 
-| Job                      | Schedule                             | Does                                                                                   |
-| ------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------- |
-| `/api/cron/integrations` | every 5 min (daily on Vercel Hobby)  | Retries due Konnect Hub events, syncs handoff status, retries due outbound webhooks.   |
-| `/api/cron/mail-sync`    | every 15 min (daily on Vercel Hobby) | Pulls new mail and meetings for every active mailbox connection.                       |
-| `/api/cron/daily`        | daily                                | Client-item expiry and nudges, registration/vetting reminders, email digests (Resend). |
+| Job                      | Schedule                         | Does                                                                                   |
+| ------------------------ | -------------------------------- | -------------------------------------------------------------------------------------- |
+| `/api/cron/integrations` | every 5 min (`*/5 * * * *`)      | Retries due Konnect Hub events, syncs handoff status, retries due outbound webhooks.   |
+| `/api/cron/mail-sync`    | every 15 min (`*/15 * * * *`)    | Pulls new mail and meetings for every active mailbox connection.                       |
+| `/api/cron/daily`        | daily, 10:55 UTC (`55 10 * * *`) | Client-item expiry and nudges, registration/vetting reminders, email digests (Resend). |
 
 Run any job by hand:
 
@@ -107,8 +109,10 @@ curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<crm host>/api/cron/in
 **All jobs return 401** → `CRON_SECRET` in the scheduler and in the app env differ (usually after a rotation).
 Fix the env (see `docs/SECURITY.md`), redeploy, run the job by hand.
 
-**No `cron.<job>.completed` lines** → the scheduler isn't calling. Vercel: Project → Settings → Cron Jobs, check
-the job is enabled and look at its recent invocations. Run it by hand meanwhile.
+**No `cron.<job>.completed` lines** → the scheduler isn't calling. Cloudflare: Worker → Settings → Triggers, check
+the three schedules are listed, and open **Cron Events** for recent runs (a failed job shows as an exception, with
+`/api/cron/<job> failed with HTTP <status>`). A `cron.unknown_schedule` line means a trigger exists that
+`src/lib/server/cron-schedule.ts` doesn't know: redeploy from `main` to reset the triggers. Run the job by hand meanwhile.
 
 **`/api/cron/integrations` returns 500** → check the error line's message. If `/api/health` says the database is
 down, fix that first; the job is safe to re-run (retries are idempotent on `idempotency_key`).
@@ -176,7 +180,7 @@ environment's session-pooler connection string, and run the steps from a trusted
 
 1. `/api/health`: which check fails, and since when (uptime monitor history)?
 2. Logs: filter `"level":"error"` around the start time; group by `source`.
-3. Recent deploy? Compare `version.commit`; roll back in Vercel (Deployments → Promote previous) if it matches.
+3. Recent deploy? Compare `version.commit`; roll back in Cloudflare (Worker → Deployments → Rollback, or `pnpm exec wrangler rollback --env production`) if it matches.
 4. Database down → Supabase dashboard (status, connection limits, paused project). Konnect Hub down → tell the
    Hub team; the CRM queues and retries on its own.
 5. Afterwards: re-run failed deliveries (section 4) and any missed jobs (section 3).

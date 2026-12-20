@@ -26,7 +26,7 @@ export async function GET() {
       return res.status;
     },
     version: pkg.version,
-    commit: (process.env.APP_COMMIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 7) || null,
+    commit: (process.env.APP_COMMIT_SHA ?? "").slice(0, 7) || null,
   });
   if (report.status !== "ok") {
     logEvent(

@@ -6,3 +6,5 @@ docs/kit
 .claude
 .next-*
 .claude/worktrees
+.open-next
+.wrangler

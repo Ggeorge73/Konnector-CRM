@@ -35,7 +35,7 @@ test("pages are served with strict security headers and a nonce-based CSP", asyn
   expect(again.headers()["content-security-policy"]).not.toContain(nonce!);
 });
 
-test("cron jobs accept GET (Vercel Cron) with the same bearer check as POST", async ({ request }) => {
+test("cron jobs accept GET with the same bearer check as POST", async ({ request }) => {
   for (const job of ["daily", "integrations", "mail-sync"]) {
     expect((await request.get(`/api/cron/${job}`)).status(), `GET ${job} without bearer`).toBe(401);
     expect((await request.get(`/api/cron/${job}`, { headers: { Authorization: "Bearer wrong" } })).status()).toBe(401);
