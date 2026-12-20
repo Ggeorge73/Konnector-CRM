@@ -55,15 +55,19 @@ Cloudflare's recommended path since late 2026: a Vite plugin that re-implements 
   PDFs, the CSP and security headers, the REST API, webhooks, cron auth and the Konnect Hub handoff.
 - All three Cron Triggers fire through the Worker's `scheduled` handler and log `cron.<job>.completed`; an unknown
   schedule logs `cron.unknown_schedule`.
+- **CPU time per request** (warm Worker, demo data, measured from the workerd process on a 2.3 GHz Xeon, median of 7):
+  `/login` 22 ms, home 38 ms, `/accounts` 37 ms, `/opportunities` 42 ms, an opportunity 34 ms, `/settings` 53 ms,
+  `/api/health` 9 ms, each cron job 10–11 ms. Cloudflare's servers may be faster, but not 4–5× faster, so most pages
+  would fail on the Free plan's 10 ms limit (Error 1102).
 
 ## Cloudflare plan: Workers Paid is required
 
-| Limit                   | Free          | Paid ($5/month, account)   | Why it matters here                               |
-| ----------------------- | ------------- | -------------------------- | ------------------------------------------------- |
-| CPU time per request    | 10 ms         | 30 s default (up to 5 min) | Server-rendering a CRM page takes more than 10 ms |
-| Subrequests per request | 50            | 10,000                     | A dashboard makes many Supabase calls             |
-| Cron Triggers (account) | 5             | 1,000                      | Staging + production need 6                       |
-| Requests                | 100,000 a day | 10 million a month incl.   | Comfortable either way at our volume              |
+| Limit                   | Free          | Paid ($5/month, account)   | Why it matters here                        |
+| ----------------------- | ------------- | -------------------------- | ------------------------------------------ |
+| CPU time per request    | 10 ms         | 30 s default (up to 5 min) | CRM pages measured 22–53 ms (see Evidence) |
+| Subrequests per request | 50            | 10,000                     | A dashboard makes many Supabase calls      |
+| Cron Triggers (account) | 5             | 1,000                      | Staging + production need 6                |
+| Requests                | 100,000 a day | 10 million a month incl.   | Comfortable either way at our volume       |
 
 Waiting on Supabase doesn't count as CPU time, so typical CRM use stays inside the included 30 million CPU-ms a month.
 
@@ -80,6 +84,13 @@ Waiting on Supabase doesn't count as CPU time, so typical CRM use stays inside t
 | Deployment Protection on previews           | Cloudflare Access on the preview Worker                                                           |
 | Vercel Logs, log drains                     | Workers Logs (7 days), Logpush for longer retention                                               |
 | Promote a previous deployment               | `wrangler rollback --env production` or Deployments → Rollback in the dashboard                   |
+
+## Before launch: stay on Vercel's free plan
+
+The business hasn't started, and Cloudflare's Free plan can't run the CRM (CPU limit above). Until launch, keep the
+current Vercel Hobby deployment: it costs nothing and keeps working after this change merges (`vercel.json` stays,
+and the Cloudflare workflows stay off until their repository variables are set). At launch, subscribe to Workers Paid
+and follow `docs/DEPLOY.md`; that is also when Vercel would need Pro for commercial use.
 
 ## Decision
 
