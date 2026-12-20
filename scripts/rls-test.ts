@@ -260,6 +260,7 @@ async function main() {
     }
     await client.query(readFileSync(SEED_SQL, "utf8"));
     console.log("loaded seed.sql\n");
+    await client.query(readFileSync(join(ROOT, "scripts/website-enquiry.sql"), "utf8"));
 
     // An audit entry so "cannot read audit_log" is meaningful.
     await client.query(
