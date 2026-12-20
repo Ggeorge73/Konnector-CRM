@@ -145,7 +145,10 @@ the pending-access screen until an admin assigns them a role in Settings → Tea
 2. Release production on its Cloudflare custom domain. Update Supabase's Site URL and redirect URLs, the Google and
    Microsoft OAuth redirect URIs (`docs/MAIL.md`), Konnect Hub's CRM URL, and the website's `LEAD_WEBHOOK_URL` if the
    domain changed.
-3. In Vercel, delete the project's Cron Jobs (so jobs don't run twice) and, after a quiet week, the project itself.
+3. Retire Vercel in one go, so jobs never run twice and nothing deploys there by accident:
+   - in Vercel, delete the project's Cron Jobs and disconnect its Git repository (Settings → Git);
+   - in a PR, delete `vercel.json` (until then it stops Vercel auto-deploying `main` and holds Vercel's daily crons);
+   - after a quiet week, delete the Vercel project.
 
 ## Cron Triggers
 

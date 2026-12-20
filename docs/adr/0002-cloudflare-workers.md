@@ -88,8 +88,9 @@ production), placement in `aws:us-east-1`. Supabase, sign-in and migrations-befo
 
 ## Consequences
 
-- `vercel.json` is removed. The Vercel project can be deleted once production is live on Cloudflare and DNS points
-  there.
+- `vercel.json` stays until cutover day (`docs/DEPLOY.md` step 5). Vercel's GitHub app is still connected: the file
+  keeps Vercel from auto-deploying `main` and keeps its daily crons, so the current Vercel deployment runs unchanged
+  until Cloudflare production is live. Then delete the file, Vercel's cron jobs and the Vercel project together.
 - CI builds the Worker and runs the e2e suite on workerd as well as on `next start`, so a change that breaks on
   Workers fails the PR.
 - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are inlined at build time, so they live in the GitHub

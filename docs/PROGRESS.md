@@ -273,7 +273,8 @@ Delivered (code side; the Cloudflare and GitHub setup is in `docs/DEPLOY.md`):
 - `Deploy` workflow: build → migrate → `opennextjs-cloudflare deploy --env <target>` → `/api/health` smoke test that
   waits for the new commit. New `Preview` workflow uploads a `pr-<n>` version of the demo Worker per pull request.
   CI gains a job that builds the Worker and runs the e2e suite on workerd (`E2E_RUNTIME=worker`).
-- `vercel.json` removed; docs (DEPLOY, OPERATIONS, SECURITY, WEBSITE, CLAUDE.md) point at Cloudflare.
+- Docs (DEPLOY, OPERATIONS, SECURITY, WEBSITE, CLAUDE.md) point at Cloudflare. `vercel.json` stays until cutover
+  (DEPLOY step 5): Vercel's GitHub app is still connected, and the file stops it auto-deploying `main`.
 - Tests: `cron-schedule.test.ts` (wrangler crons ↔ job map ↔ routes, demo vs Supabase per Worker, cron request).
   Full e2e suite on the Worker locally: 60 passed, 1 skipped (designed mobile skip).
 
