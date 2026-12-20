@@ -3,6 +3,22 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 const executablePath = process.env.PW_CHROMIUM_PATH || undefined;
 
+const serverEnv = {
+  DATA_BACKEND: "demo",
+  ALLOW_DEMO_RESET: "true",
+  MOCK_KONNECT_HUB: "true",
+  KONNECT_HUB_BASE_URL: `http://localhost:${PORT}/api/mock-konnect-hub`,
+  CRON_SECRET: "e2e-cron",
+  COPILOT_MODE: "demo",
+};
+
+// E2E_RUNTIME=worker runs the suite against the Cloudflare Worker (workerd, after `pnpm cf:build`) instead of
+// `next start`. Wrangler doesn't pass the process environment to the Worker, so the settings go in as --var flags.
+const onWorker = process.env.E2E_RUNTIME === "worker";
+const workerVars = Object.entries(serverEnv)
+  .map(([key, value]) => `--var ${key}:${value}`)
+  .join(" ");
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
@@ -17,17 +33,10 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } }, testMatch: /smoke/ },
   ],
   webServer: {
-    command: `pnpm start -p ${PORT}`,
+    command: onWorker ? `pnpm exec opennextjs-cloudflare preview --port ${PORT} ${workerVars}` : `pnpm start -p ${PORT}`,
     url: `http://localhost:${PORT}/login`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: {
-      DATA_BACKEND: "demo",
-      ALLOW_DEMO_RESET: "true",
-      MOCK_KONNECT_HUB: "true",
-      KONNECT_HUB_BASE_URL: `http://localhost:${PORT}/api/mock-konnect-hub`,
-      CRON_SECRET: "e2e-cron",
-      COPILOT_MODE: "demo",
-    },
+    env: serverEnv,
   },
 });

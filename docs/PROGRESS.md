@@ -260,3 +260,27 @@ Notes / inspect & adapt:
 - The loser's `konnect_hub_client_id` is cleared on archive so Hub lookups resolve to one account; the audit snapshot keeps it.
 - Detection runs in the app over all active accounts/contacts (fine for thousands of rows); move it to `pg_trgm` in SQL if
   the book grows much larger.
+
+## Hosting move — Vercel to Cloudflare Workers (ADR 0002, Dec 2026)
+
+Delivered (code side; the Cloudflare and GitHub setup is in `docs/DEPLOY.md`):
+
+- OpenNext adapter (`@opennextjs/cloudflare`, `open-next.config.ts`) and `wrangler.jsonc` with three Workers:
+  `konnector-crm-preview` (demo data, PR previews), `-staging` and `-production` (Supabase), placed in
+  `aws:us-east-1` next to Supabase. Next.js 15.5.27 → 15.5.31 (the adapter's minimum).
+- `cloudflare/worker.ts`: serves the app and runs the Cron Triggers, which POST their `/api/cron/*` route with the
+  bearer secret (map in `src/lib/server/cron-schedule.ts`). Schedules are back to every 5 / 15 minutes.
+- `Deploy` workflow: build → migrate → `opennextjs-cloudflare deploy --env <target>` → `/api/health` smoke test that
+  waits for the new commit. New `Preview` workflow uploads a `pr-<n>` version of the demo Worker per pull request.
+  CI gains a job that builds the Worker and runs the e2e suite on workerd (`E2E_RUNTIME=worker`).
+- Docs (DEPLOY, OPERATIONS, SECURITY, WEBSITE, CLAUDE.md) point at Cloudflare. `vercel.json` stays until cutover
+  (DEPLOY step 5): Vercel's GitHub app is still connected, and the file stops it auto-deploying `main`.
+- Tests: `cron-schedule.test.ts` (wrangler crons ↔ job map ↔ routes, demo vs Supabase per Worker, cron request).
+  Full e2e suite on the Worker locally: 60 passed, 1 skipped (designed mobile skip).
+
+Notes / inspect & adapt:
+
+- Needs **Workers Paid** ($5/month per account): the Free plan's 10 ms CPU per request is too low for SSR.
+- `NEXT_PUBLIC_*` values are built in, so they live in the GitHub environments as well as Cloudflare.
+- Keep `src/middleware.ts` edge-compatible: OpenNext doesn't support Node.js middleware.
+- vinext (Cloudflare's newer, beta path) rated the app 95% compatible; revisit when it's generally available.

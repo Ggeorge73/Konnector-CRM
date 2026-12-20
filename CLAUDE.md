@@ -10,14 +10,15 @@ Source of truth: `.claude/skills/konnector-crm-builder/` (SKILL.md + references/
 
 ## Commands
 
-| Task                           | Command                                                                               |
-| ------------------------------ | ------------------------------------------------------------------------------------- |
-| Dev server (demo data)         | `pnpm dev` → http://localhost:3000, sign in as any seeded role                        |
-| Typecheck / lint / format      | `pnpm typecheck` · `pnpm lint` · `pnpm format`                                        |
-| Unit tests (Vitest)            | `pnpm test`                                                                           |
-| E2E (Playwright, builds first) | `pnpm build && pnpm test:e2e` (set `PW_CHROMIUM_PATH` to use a preinstalled Chromium) |
-| RLS tests against Postgres     | `DATABASE_URL=postgres://… pnpm test:rls`                                             |
-| Regenerate `supabase/seed.sql` | `pnpm db:seed-sql`                                                                    |
+| Task                           | Command                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Dev server (demo data)         | `pnpm dev` → http://localhost:3000, sign in as any seeded role                                   |
+| Typecheck / lint / format      | `pnpm typecheck` · `pnpm lint` · `pnpm format`                                                   |
+| Unit tests (Vitest)            | `pnpm test`                                                                                      |
+| E2E (Playwright, builds first) | `pnpm build && pnpm test:e2e` (set `PW_CHROMIUM_PATH` to use a preinstalled Chromium)            |
+| Cloudflare Worker build / run  | `pnpm cf:build` · `pnpm cf:preview` (http://localhost:8787) · `E2E_RUNTIME=worker pnpm test:e2e` |
+| RLS tests against Postgres     | `DATABASE_URL=postgres://… pnpm test:rls`                                                        |
+| Regenerate `supabase/seed.sql` | `pnpm db:seed-sql`                                                                               |
 
 ## Architecture
 
@@ -61,10 +62,13 @@ Pull Request → Testing → Done, same as DiamondEcho). Move tickets as work pr
 
 - `POST /api/cron/integrations` (every 5 min) — retry due Konnect Hub deliveries. `POST /api/cron/daily` —
   client-item expiry + nudges, registration/vetting reminders, email digests. `POST /api/cron/mail-sync` (every 15 min) —
-  mailbox/calendar sync. All accept GET (Vercel Cron, schedules in `vercel.json`) or POST and need
-  `Authorization: Bearer $CRON_SECRET`. The integrations cron also retries webhooks.
-- Production: Vercel + Supabase Pro (`docs/adr/0001-hosting.md`, setup in `docs/DEPLOY.md`, runbooks in
-  `docs/OPERATIONS.md` and `docs/SECURITY.md`). New users are **pending** (`users.role` null) until an admin assigns
+  mailbox/calendar sync. All accept GET or POST and need `Authorization: Bearer $CRON_SECRET`. Cloudflare Cron
+  Triggers (schedules in `wrangler.jsonc`, map in `src/lib/server/cron-schedule.ts`) POST them from
+  `cloudflare/worker.ts`. The integrations cron also retries webhooks.
+- Production: Cloudflare Workers (Paid) via OpenNext + Supabase Pro (`docs/adr/0002-cloudflare-workers.md`, setup in
+  `docs/DEPLOY.md`, runbooks in `docs/OPERATIONS.md` and `docs/SECURITY.md`). `pnpm cf:build` builds the Worker,
+  `pnpm cf:preview` runs it locally; `E2E_RUNTIME=worker pnpm test:e2e` runs e2e on it. Keep `src/middleware.ts`
+  edge-compatible (OpenNext doesn't support Node.js middleware). New users are **pending** (`users.role` null) until an admin assigns
   a role; every new table needs its restrictive `<table>_active_user_only` RLS policy (rls-test enforces it).
 - PI-2: Copilot (`lib/copilot`, `docs/COPILOT.md`; Claude API server-side only, demo without `ANTHROPIC_API_KEY`),
   mail sync (`lib/mail`, `docs/MAIL.md`), REST API v1 + webhooks (`lib/api`, `docs/API.md`, `/developer`).

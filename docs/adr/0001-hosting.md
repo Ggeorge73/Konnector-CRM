@@ -1,6 +1,7 @@
 # ADR 0001 — Hosting, database plan and production sign-in
 
 - **Status:** Accepted, 2026-10-14 (Jira KCRM-67). Amended 2026-10-15: start on the Free plans, upgrade before go-live.
+  **Hosting part superseded by ADR 0002 (Cloudflare Workers) once that is accepted**; database and sign-in stand.
 - **Date:** 2026-10-14
 - **Deciders:** Olugbenga George (PO / Business Owner)
 

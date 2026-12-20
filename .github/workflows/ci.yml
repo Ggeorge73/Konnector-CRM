@@ -43,6 +43,39 @@ jobs:
             test-results
           retention-days: 7
 
+  worker:
+    name: Cloudflare Worker build + e2e on workerd
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the Worker (OpenNext)
+        run: pnpm cf:build
+        env:
+          DATA_BACKEND: demo
+          NEXT_PUBLIC_DATA_BACKEND: demo
+      - name: Bundle check (production config, no upload)
+        run: pnpm exec wrangler deploy --dry-run --env production --outdir .wrangler/dry-run
+      - name: Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright smoke + e2e on the Worker (demo backend)
+        run: pnpm test:e2e
+        env:
+          E2E_RUNTIME: worker
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-worker
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+
   rls:
     name: Postgres schema + RLS role tests
     runs-on: ubuntu-latest
