@@ -48,3 +48,7 @@ fail to exercise retries.
 Konnect Hub is the only system on this contract. Other internal tools (accounting, e-signature, BI) use the REST API
 (`/api/v1`) and outbound webhooks, which reuse the same `X-Konnector-Signature` scheme and the same cost-field guard.
 See `docs/API.md`.
+
+## Website inquiries
+
+See [Website intake](WEBSITE.md) for the signed Cloudflare Pages endpoint, field mapping, activation and recovery.
